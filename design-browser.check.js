@@ -592,6 +592,36 @@ async function run() {
   assert.match(mail.subject, /^SAVE FAILED/);
   assert.match(mail.message, /network down/);
 
+  await stubCustomer({ ok: true, emailSent: true, photoCount: 1, folderUrl: 'https://drive.google.com/drive/folders/abc' });
+  await fillCustomer();
+  let mails = await page.evaluate(() => window.__mails);
+  thanksLead = await page.$eval('#thanksLead', (el) => el.textContent);
+  assert.match(thanksLead, /quote request was sent/);
+  assert.equal(mails.length, 0, 'Web3Forms should not run when Apps Script already emailed');
+
+  await stubCustomer({ ok: true, emailSent: false, photoCount: 1, folderUrl: 'https://drive.google.com/drive/folders/abc' });
+  await fillCustomer();
+  mail = await page.evaluate(() => window.__mails[0]);
+  thanksLead = await page.$eval('#thanksLead', (el) => el.textContent);
+  assert.match(thanksLead, /quote request was sent/);
+  assert.ok(mail, 'an older script that returns emailSent false still needs Web3Forms');
+  assert.equal(mail.subject.indexOf('SAVE FAILED'), -1);
+  assert.match(mail.subject, /\+P quote request — Sam Sample/);
+
+  await stubCustomer({ ok: false, emailSent: true, error: 'Customers tab is missing', photoCount: 0 });
+  await fillCustomer();
+  mails = await page.evaluate(() => window.__mails);
+  thanksLead = await page.$eval('#thanksLead', (el) => el.textContent);
+  assert.match(thanksLead, /we got your request/i);
+  assert.equal(mails.length, 0, 'do not send a second SAVE FAILED email when the script already did');
+
+  await stubCustomer({ ok: true, testSkipped: true, emailSent: false });
+  await fillCustomer();
+  mails = await page.evaluate(() => window.__mails);
+  thanksLead = await page.$eval('#thanksLead', (el) => el.textContent);
+  assert.match(thanksLead, /quote request was sent/);
+  assert.equal(mails.length, 0, 'test submissions should not fall back to Web3Forms');
+
   await browser.close();
   server.close();
   console.log('browser check passed');

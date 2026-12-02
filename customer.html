@@ -193,6 +193,17 @@ function showThanks(lead, extra) {
   window.scrollTo(0, 0);
 }
 
+function serverTookEmail(data) {
+  // emailSent means this Apps Script deployment already mailed the lead.
+  // testSkipped means the script ignored a test submission (no row, no email).
+  // An older deployment leaves emailSent false for customer leads, and a
+  // response with neither flag still falls through to Web3Forms.
+  if (!data) return false;
+  if (data.emailSent === true) return true;
+  if (data.testSkipped === true) return true;
+  return false;
+}
+
 async function notifyEmail(fields, extra) {
   extra = extra || {};
   const failed = !!extra.failed;
@@ -265,6 +276,7 @@ $('quoteForm').addEventListener('submit', async (e) => {
   let data = {};
   let failed = false;
   let failMessage = '';
+  const attached = preparedPhotos.length;
   try {
     const res = await fetch(PROSPECTS_API, {
       method: 'POST',
@@ -283,24 +295,27 @@ $('quoteForm').addEventListener('submit', async (e) => {
     failMessage = err && err.message ? err.message : String(err);
   }
   if (failed) {
-    await notifyEmail(fields, {
-      failed: true,
-      photoCount: data && data.photoCount != null ? data.photoCount : preparedPhotos.length,
-      error: failMessage,
-      folderUrl: data && data.folderUrl,
-      customersError: data && data.customersError
-    });
+    if (!serverTookEmail(data)) {
+      await notifyEmail(fields, {
+        failed: true,
+        photoCount: data && data.photoCount != null ? data.photoCount : attached,
+        error: failMessage,
+        folderUrl: data && data.folderUrl,
+        customersError: data && data.customersError
+      });
+    }
     showThanks('Thanks — we got your request and will follow up soon.', 'You can close this page. If you attached photos, you can also text them to (214) 995-3002.');
     return;
   }
-  const attached = preparedPhotos.length;
   const count = savedPhotoCount(data, attached);
-  await notifyEmail(fields, {
-    photoCount: count,
-    folderUrl: data.folderUrl,
-    customersError: data.customersError,
-    error: photosDidNotSave(data, attached) ? (data.error || 'Photos were attached but none saved to Drive.') : ''
-  });
+  if (!serverTookEmail(data)) {
+    await notifyEmail(fields, {
+      photoCount: count,
+      folderUrl: data.folderUrl,
+      customersError: data.customersError,
+      error: photosDidNotSave(data, attached) ? (data.error || 'Photos were attached but none saved to Drive.') : ''
+    });
+  }
   if (photosDidNotSave(data, attached)) {
     showThanks('We got your request, but the photos did not save.', 'Please text the photos to (214) 995-3002 so we can quote the house.');
     return;

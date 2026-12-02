@@ -375,6 +375,92 @@ test('formula columns are not written when the plan is applied', () => {
   assert.equal(matrix[0][10], 'Paid to date');
 });
 
+test('customer quote leads are emailed from the script, except tests and design leads', () => {
+  const data = {
+    first_name: 'Alexia',
+    last_name: 'Camacho',
+    email: 'alexia@example.com',
+    phone: '(214) 555-0199',
+    street: '10 Oak Street',
+    city: 'Prosper',
+    state: 'TX',
+    zip: '75078',
+    subdivision: 'Example Hills',
+    notes: 'Gate code 1234'
+  };
+  const row = lead({
+    first: 'Alexia',
+    last: 'Camacho',
+    phone: '(214) 555-0199',
+    email: 'alexia@example.com',
+    rawStreet: '10 Oak Street',
+    street: '10 Oak Street',
+    city: 'Prosper',
+    state: 'TX',
+    zip: '75078',
+    subdivision: 'Example Hills',
+    notes: 'Gate code 1234',
+    photoCount: 2,
+    folderUrl: 'https://drive.google.com/drive/folders/abc'
+  });
+  assert.equal(api.shouldSendCustomerLeadEmail_(data, false), true);
+  assert.equal(api.shouldSendCustomerLeadEmail_(data, api.isTestLead_(lead({ last: 'Tester' }))), false);
+  assert.equal(api.shouldSendCustomerLeadEmail_({ source: 'design form', first_name: 'Ada', last_name: 'Lovelace' }, false), false);
+  assert.equal(api.shouldSendCustomerLeadEmail_({ owner_estimate: '12 ft warm white', first_name: 'Ada', last_name: 'Lovelace' }, false), false);
+  assert.equal(api.shouldSendCustomerLeadEmail_({ design_image: { data: 'abc' }, first_name: 'Ada', last_name: 'Lovelace' }, false), false);
+  assert.equal(api.wantsDesignMail_({ source: 'design form' }), true);
+  assert.equal(api.wantsDesignMail_(data), false);
+
+  const mail = api.customerLeadMail_(data, row, { sheetFailed: false, attached: 2 });
+  assert.equal(mail.to, 'pluspservices@gmail.com');
+  assert.equal(mail.subject, '+P quote request — Alexia Camacho');
+  assert.equal(mail.replyTo, 'alexia@example.com');
+  assert.match(mail.body, /Name: Alexia Camacho/);
+  assert.match(mail.body, /Phone: \(214\) 555-0199/);
+  assert.match(mail.body, /Email: alexia@example.com/);
+  assert.match(mail.body, /Address: 10 Oak Street/);
+  assert.match(mail.body, /City: Prosper/);
+  assert.match(mail.body, /State: TX/);
+  assert.match(mail.body, /ZIP: 75078/);
+  assert.match(mail.body, /Subdivision: Example Hills/);
+  assert.match(mail.body, /Notes: Gate code 1234/);
+  assert.match(mail.body, /Photos saved: 2/);
+  assert.match(mail.body, /Drive folder: https:\/\/drive\.google\.com\/drive\/folders\/abc/);
+  assert.equal(mail.subject.includes('SAVE FAILED'), false);
+  assert.equal(mail.body.includes('could not save'), false);
+
+  const failed = api.customerLeadMail_(Object.assign({}, data, { notes: '' }), lead({
+    first: 'Alexia',
+    last: 'Camacho',
+    phone: '(214) 555-0199',
+    email: 'alexia@example.com',
+    street: '10 Oak Street',
+    city: 'Prosper',
+    state: 'TX',
+    zip: '75078',
+    subdivision: 'Example Hills',
+    notes: '',
+    photoCount: 0,
+    folderUrl: 'https://drive.google.com/drive/folders/abc'
+  }), { sheetFailed: true, customersError: 'Customers tab is missing', attached: 1 });
+  assert.equal(failed.subject, 'SAVE FAILED — +P quote request — Alexia Camacho');
+  assert.match(failed.body, /could not save this quote request/);
+  assert.match(failed.body, /Please add the customer by hand/);
+  assert.match(failed.body, /Customers sheet: Customers tab is missing/);
+  assert.match(failed.body, /Photos saved: 0/);
+  assert.match(failed.body, /none saved to Drive/);
+  assert.match(failed.body, /Notes: \(none\)/);
+
+  const noReply = api.customerLeadMail_({ first_name: 'Alexia', last_name: 'Camacho', email: 'not-an-email' }, lead({ email: 'not-an-email', notes: 'Hi' }), {});
+  assert.equal(noReply.replyTo, undefined);
+  assert.match(noReply.body, /Email: not-an-email/);
+
+  assert.match(src, /shouldSendCustomerLeadEmail_\(data, testSkipped\)/);
+  assert.match(src, /sendCustomerLeadEmail_\(data, lead,/);
+  assert.match(src, /function sendDesignEmail_/);
+  assert.match(src, /\+P light design — /);
+});
+
 test('the site keeps the same Apps Script URL and still emails when a save fails', () => {
   const customer = fs.readFileSync(path.join(ROOT, 'customer.html'), 'utf8');
   const design = fs.readFileSync(path.join(ROOT, 'design.js'), 'utf8');
@@ -397,6 +483,10 @@ test('the site keeps the same Apps Script URL and still emails when a save fails
   assert.match(customer, /Photos saved:/);
   assert.match(customer, /photosDidNotSave/);
   assert.match(customer, /we got your request/i);
+  assert.match(customer, /function serverTookEmail/);
+  assert.match(customer, /data\.emailSent === true/);
+  assert.match(customer, /data\.testSkipped === true/);
+  assert.match(customer, /if \(!serverTookEmail\(data\)\)/);
   assert.match(design, /SAVE FAILED — \+P light design/);
   assert.match(design, /Photos saved to Drive:/);
   assert.match(design, /photos did not save/i);
