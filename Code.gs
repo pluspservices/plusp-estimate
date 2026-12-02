@@ -28,7 +28,12 @@
  *
  * design.html posts action "lead" with the original photo in photos[],
  * plus design_image (JPEG of the lights), owner_estimate, and source
- * "design form". customer.html posts action "lead" without a design image.
+ * "design form". Those leads are emailed by sendDesignEmail_.
+ * customer.html posts action "lead" without a design image. Those leads
+ * are emailed here with MailApp after the Customers write. The page calls
+ * Web3Forms only when emailSent is not true, so today's deployment (it
+ * returns emailSent false for this form) still notifies until this file
+ * is redeployed.
  */
 // ---------------------------------------------------------------------------
 // CONFIG — sheet targets live here so a new year is one edit.
@@ -149,7 +154,7 @@ function handleLead(data) {
     } catch (fileErr) {}
   }
 
-  var wantsDesignMail = skipNamedDesign || !!estimateText || clean_(data.source) === 'design form';
+  var wantsDesignMail = wantsDesignMail_(data);
   var emailSent = false;
   var emailError = '';
   if (wantsDesignMail) {
@@ -246,6 +251,21 @@ function handleLead(data) {
   result.folderUrl = folder.getUrl();
   result.sheetUrl = 'https://docs.google.com/spreadsheets/d/' + CUSTOMERS_SHEET_ID + '/edit';
   result.trackerUrl = 'https://docs.google.com/spreadsheets/d/' + PROSPECTS_SHEET_ID + '/edit';
+  // Customer-form mail goes out after the sheet write so a failed Customers
+  // row can use the SAVE FAILED subject. Design leads already emailed above.
+  // Test submissions are skipped the same way the Customers write is skipped.
+  if (shouldSendCustomerLeadEmail_(data, testSkipped)) {
+    try {
+      sendCustomerLeadEmail_(data, lead, {
+        sheetFailed: !customersWrote,
+        customersError: customersError,
+        attached: attached
+      });
+      emailSent = true;
+    } catch (custMailErr) {
+      emailError = String(custMailErr && custMailErr.message ? custMailErr.message : custMailErr);
+    }
+  }
   result.emailSent = emailSent;
   result.emailError = emailError;
   result.designSaveError = designSaveError;
@@ -831,6 +851,76 @@ function imageBlob_(photo, fallbackName) {
   return Utilities.newBlob(bytes, photo.mime || 'image/jpeg', name);
 }
 
+function wantsDesignMail_(data) {
+  data = data || {};
+  if (data.design_image && data.design_image.data) return true;
+  if (clean_(data.owner_estimate)) return true;
+  if (clean_(data.source) === 'design form') return true;
+  return false;
+}
+
+function shouldSendCustomerLeadEmail_(data, testSkipped) {
+  if (testSkipped) return false;
+  if (wantsDesignMail_(data)) return false;
+  return true;
+}
+
+function replyToAddress_(value) {
+  var email = clean_(value);
+  if (!email || email.indexOf(' ') !== -1) return '';
+  var at = email.indexOf('@');
+  if (at < 1 || email.indexOf('.', at + 1) < 0) return '';
+  return email;
+}
+
+function customerLeadMail_(data, lead, opts) {
+  data = data || {};
+  lead = lead || {};
+  opts = opts || {};
+  var first = clean_(data.first_name) || clean_(lead.first);
+  var last = clean_(data.last_name) || clean_(lead.last);
+  var name = (first + ' ' + last).trim();
+  var sheetFailed = !!opts.sheetFailed;
+  var subject = (sheetFailed ? 'SAVE FAILED — ' : '') + '+P quote request — ' + name;
+  subject = subject.substring(0, 180);
+  var lines = [];
+  if (sheetFailed) {
+    lines.push('The website could not save this quote request to the spreadsheet. Please add the customer by hand.');
+  }
+  lines.push('Name: ' + name);
+  lines.push('Phone: ' + (clean_(lead.phone) || clean_(data.phone)));
+  lines.push('Email: ' + (clean_(lead.email) || clean_(data.email)));
+  lines.push('Address: ' + (clean_(lead.street) || clean_(lead.rawStreet) || clean_(data.street)));
+  lines.push('City: ' + (clean_(lead.city) || clean_(data.city)));
+  lines.push('State: ' + (clean_(lead.state) || clean_(data.state)));
+  lines.push('ZIP: ' + (clean_(lead.zip) || clean_(data.zip)));
+  lines.push('Subdivision: ' + (clean_(lead.subdivision) || clean_(data.subdivision)));
+  var notes = clean_(lead.notes);
+  if (!notes && data.notes != null) notes = clean_(data.notes);
+  lines.push('Notes: ' + (notes || '(none)'));
+  var count = lead.photoCount;
+  if (count == null || count === '') count = 0;
+  lines.push('Photos saved: ' + count);
+  var folderUrl = clean_(lead.folderUrl);
+  if (folderUrl) lines.push('Drive folder: ' + folderUrl);
+  if ((Number(opts.attached) || 0) > 0 && Number(count) === 0) {
+    lines.push('Photos were attached but none saved to Drive.');
+  }
+  if (sheetFailed && clean_(opts.customersError)) lines.push('Customers sheet: ' + clean_(opts.customersError));
+  var mail = {
+    to: OWNER_EMAIL,
+    subject: subject,
+    body: lines.join('\n')
+  };
+  var reply = replyToAddress_(data.email) || replyToAddress_(lead.email);
+  if (reply) mail.replyTo = reply;
+  return mail;
+}
+
+function sendCustomerLeadEmail_(data, lead, opts) {
+  MailApp.sendEmail(customerLeadMail_(data, lead, opts));
+}
+
 function sendDesignEmail_(data, folder, estimateText, savedCount) {
   var first = clean_(data.first_name);
   var last = clean_(data.last_name);
@@ -1287,6 +1377,9 @@ if (typeof module !== 'undefined' && module.exports) {
     planPipelineLead_: planPipelineLead_,
     planClientListLead_: planClientListLead_,
     buildLeadResponse_: buildLeadResponse_,
+    wantsDesignMail_: wantsDesignMail_,
+    shouldSendCustomerLeadEmail_: shouldSendCustomerLeadEmail_,
+    customerLeadMail_: customerLeadMail_,
     readSheetGrid_: readSheetGrid_,
     setPlannedCells_: setPlannedCells_,
     writePipelinePlan_: writePipelinePlan_,
